@@ -11,26 +11,35 @@ jobs:
         with:
           ref: lineage-18.1
 
-      - name: Install build dependencies
+      - name: Install build dependencies and GCC 7 toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential curl flex git libncurses5-dev libssl-dev lzop xz-utils python-is-python3 gcc-9-arm-linux-gnueabi gcc-arm-linux-gnueabi
+
+          echo "Trying Linaro GCC 7.5 arm-eabi toolchain..."
+          mkdir -p "$RUNNER_TEMP/tc"
+          if curl -fsSL --retry 2 "https://releases.linaro.org/components/toolchain/binaries/7.5-2019.12/arm-eabi/gcc-linaro-7.5.0-2019.12-x86_64_arm-eabi.tar.xz" -o "$RUNNER_TEMP/tc.tar.xz"; then
+            tar -xf "$RUNNER_TEMP/tc.tar.xz" -C "$RUNNER_TEMP/tc" --strip-components=1
+            echo "CROSS_COMPILE=$RUNNER_TEMP/tc/bin/arm-eabi-" >> "$GITHUB_ENV"
+            echo "CC_ARG=" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/tc/bin/arm-eabi-gcc" --version | head -n 1
+          else
+            echo "Fallback to apt arm-linux-gnueabi-gcc-9"
+            echo "CROSS_COMPILE=arm-linux-gnueabi-" >> "$GITHUB_ENV"
+            echo "CC_ARG=CC=arm-linux-gnueabi-gcc-9" >> "$GITHUB_ENV"
+            arm-linux-gnueabi-gcc-9 --version | head -n 1
+          fi
 
       - name: Configure kernel
         run: |
           mkdir -p out
           export ARCH=arm
           export SUBARCH=arm
-          if command -v arm-linux-gnueabi-gcc-9 >/dev/null 2>&1; then
-            CC_ARG="CC=arm-linux-gnueabi-gcc-9"
-          else
-            CC_ARG=""
-          fi
 
           SELINUX_CFG=""
           [ -f arch/arm/configs/selinux_defconfig ] && SELINUX_CFG="selinux_defconfig"
 
-          make O=out ARCH=arm $CC_ARG HOSTCFLAGS="-fcommon" VARIANT_DEFCONFIG=msm8916_sec_gt5note8lte_eur_defconfig SELINUX_DEFCONFIG="$SELINUX_CFG" msm8916_sec_defconfig || true
+          make O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" VARIANT_DEFCONFIG=msm8916_sec_gt5note8lte_eur_defconfig SELINUX_DEFCONFIG="$SELINUX_CFG" msm8916_sec_defconfig || true
 
           if [ ! -f out/.config ] || ! grep -q "CONFIG_MACH_GT5NOTE8_EUR_OPEN=y" out/.config; then
             echo "Merging configs via merge_config.sh..."
@@ -38,7 +47,7 @@ jobs:
             [ -n "$SELINUX_CFG" ] && CFG_LIST="$CFG_LIST arch/arm/configs/$SELINUX_CFG"
             [ -f arch/arm/configs/selinux_log_defconfig ] && CFG_LIST="$CFG_LIST arch/arm/configs/selinux_log_defconfig"
             ARCH=arm scripts/kconfig/merge_config.sh -m -O out $CFG_LIST
-            make O=out ARCH=arm $CC_ARG HOSTCFLAGS="-fcommon" olddefconfig
+            make O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" olddefconfig
           fi
 
           echo "=== Verifying key configs ==="
@@ -48,17 +57,17 @@ jobs:
         run: |
           export ARCH=arm
           export SUBARCH=arm
-          export CROSS_COMPILE=arm-linux-gnueabi-
           export KBUILD_BUILD_USER=builder
           export KBUILD_BUILD_HOST=github
 
-          if command -v arm-linux-gnueabi-gcc-9 >/dev/null 2>&1; then
-            CC_ARG="CC=arm-linux-gnueabi-gcc-9"
-          else
-            CC_ARG=""
+          if ! make -j$(nproc) O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" zImage dtbs; then
+            echo "=== Build failed, checking if kernel/fork.s has .err ==="
+            make O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" KCFLAGS="-save-temps=obj" kernel/fork.o || true
+            if [ -f out/kernel/fork.s ]; then
+              grep -n -B 15 -A 5 "\.err" out/kernel/fork.s || true
+            fi
+            exit 1
           fi
-
-          make -j$(nproc) O=out ARCH=arm $CC_ARG HOSTCFLAGS="-fcommon" zImage dtbs
 
       - name: Prepare dt.img and artifacts
         run: |
