@@ -11,24 +11,13 @@ jobs:
         with:
           ref: lineage-18.1
 
-      - name: Install build dependencies and GCC 7 toolchain
+      - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential curl flex git libncurses5-dev libssl-dev lzop xz-utils python-is-python3 gcc-9-arm-linux-gnueabi gcc-arm-linux-gnueabi
-
-          echo "Trying Linaro GCC 7.5 arm-eabi toolchain..."
-          mkdir -p "$RUNNER_TEMP/tc"
-          if curl -fsSL --retry 2 "https://releases.linaro.org/components/toolchain/binaries/7.5-2019.12/arm-eabi/gcc-linaro-7.5.0-2019.12-x86_64_arm-eabi.tar.xz" -o "$RUNNER_TEMP/tc.tar.xz"; then
-            tar -xf "$RUNNER_TEMP/tc.tar.xz" -C "$RUNNER_TEMP/tc" --strip-components=1
-            echo "CROSS_COMPILE=$RUNNER_TEMP/tc/bin/arm-eabi-" >> "$GITHUB_ENV"
-            echo "CC_ARG=" >> "$GITHUB_ENV"
-            "$RUNNER_TEMP/tc/bin/arm-eabi-gcc" --version | head -n 1
-          else
-            echo "Fallback to apt arm-linux-gnueabi-gcc-9"
-            echo "CROSS_COMPILE=arm-linux-gnueabi-" >> "$GITHUB_ENV"
-            echo "CC_ARG=CC=arm-linux-gnueabi-gcc-9" >> "$GITHUB_ENV"
-            arm-linux-gnueabi-gcc-9 --version | head -n 1
-          fi
+          echo "CROSS_COMPILE=arm-linux-gnueabi-" >> "$GITHUB_ENV"
+          echo "CC_ARG=CC=arm-linux-gnueabi-gcc-9" >> "$GITHUB_ENV"
+          arm-linux-gnueabi-gcc-9 --version | head -n 1
 
       - name: Configure kernel
         run: |
@@ -61,10 +50,10 @@ jobs:
           export KBUILD_BUILD_HOST=github
 
           if ! make -j$(nproc) O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" zImage dtbs; then
-            echo "=== Build failed, checking if kernel/fork.s has .err ==="
+            echo "=== DEBUG kernel/fork.o ==="
             make O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" $CC_ARG HOSTCFLAGS="-fcommon" KCFLAGS="-save-temps=obj" kernel/fork.o || true
             if [ -f out/kernel/fork.s ]; then
-              grep -n -B 15 -A 5 "\.err" out/kernel/fork.s || true
+              grep -n -B 20 -A 5 "\.err" out/kernel/fork.s || true
             fi
             exit 1
           fi
